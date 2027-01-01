@@ -1,9 +1,9 @@
-node_modules/
-build/
-dist/
-coverage/
-.DS_Store
-*.log
-.env*
+*.iml
 .gradle/
-!.env.example
+build/
+app/build/
+local.properties
+*.keystore
+*.jks
+ChemoChat.apk
+__pycache__/

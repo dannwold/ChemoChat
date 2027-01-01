@@ -1,0 +1,104 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      # Android CLI replaces deprecated sdkmanager (Dec 2026); accepts licenses non-interactively.
+      - name: Install SDK packages
+        run: |
+          android --version
+          android --sdk="$ANDROID_HOME" sdk install platforms/android-37.1 build-tools/37.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.4"
+
+      - name: Unit tests
+        run: gradle testDebugUnitTest
+
+      # Release signing (v1.4): if all four RELEASE_* secrets are
+      # configured, decode the keystore into runner temp (never the
+      # workspace, deleted after the build) and build a signed
+      # release APK. Otherwise fall back to the debug-signed APK
+      # with a loud warning and stay green. Key custody: README
+      # "Signing". No secret values are ever echoed.
+      - name: Prepare release signing (if secrets configured)
+        id: signing
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_B64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            chmod 600 "$RUNNER_TEMP/release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing configured: building signed release APK."
+            echo "### Signing: RELEASE-signed APK" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=DEBUG-SIGNED::DEBUG-SIGNED — release secrets not configured. Building debug-signed APK; see README Signing section for the four RELEASE_* secrets Dan must add."
+            echo "### Signing: DEBUG-SIGNED — release secrets not configured" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build APK (release-signed if configured, else debug)
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            gradle assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ChemoChat.apk
+          else
+            gradle assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ChemoChat.apk
+          fi
+          ls -l ChemoChat.apk
+
+      - name: Remove decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: ChemoChat-apk
+          path: ChemoChat.apk
+
+      # In-app self-update publish: only for RELEASE-SIGNED builds
+      # (a debug-signed APK must never become the update phones are
+      # offered) and only if the RELEASES_TOKEN
+      # secret is set, publish the APK + chemochat.json manifest to
+      # the public releases-only repo dannwold/app-releases so phones
+      # can update in place. Without the secret the script prints a
+      # notice and exits 0 (build stays green, nothing published).
+      # Main branch only, so a side branch can never offer phones a
+      # downgrade. Setup: README "Updates".
+      - name: Publish update to app-releases (if RELEASES_TOKEN set)
+        if: github.ref == 'refs/heads/main' && steps.signing.outputs.signed == 'true'
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          UPDATE_NOTES: ${{ github.event.head_commit.message }}
+          APK_PATH: ChemoChat.apk
+        run: python3 tools/publish_release.py
