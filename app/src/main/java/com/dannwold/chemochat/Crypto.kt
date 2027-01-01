@@ -73,6 +73,15 @@ class Identity(val privateKey: ByteArray, val publicKey: ByteArray) {
         /** Rebuild from stored private bytes; public key is re-derived. */
         fun fromPrivateKey(privateKey: ByteArray): Identity {
             require(privateKey.size == 32)
+            // noise-java's DH expects a clamped X25519 scalar
+            // (generateKeyPair produces one; setPrivateKey does not
+            // clamp). Clamp on load per RFC 7748 decodeScalar25519;
+            // idempotent for keys we generated and stored.
+            @Suppress("NAME_SHADOWING")
+            val privateKey = privateKey.copyOf().also {
+                it[0] = (it[0].toInt() and 248).toByte()
+                it[31] = ((it[31].toInt() and 127) or 64).toByte()
+            }
             val hs = HandshakeState(PROTOCOL_NAME, HandshakeState.INITIATOR)
             try {
                 val local = hs.localKeyPair
@@ -345,18 +354,24 @@ class SecureSession private constructor(
     }
 
     /**
-     * Noise spec section 11.3 Rekey, via CipherState primitives
-     * (noise-java exposes no rekey()): new key is the first 32
-     * bytes of ENCRYPT(k, 2^64-1, empty AD, 32 zero bytes). Both
-     * sides run this on their copy of the direction's cipher at
-     * the same message count, so they stay in sync. initializeKey
-     * resets the nonce to 0 under the fresh key; the ever-increasing
-     * sequence AD keeps frames distinct across rekey epochs.
+     * Session key evolution (rekey). Noise spec section 11.3
+     * defines Rekey as ENCRYPT(k, 2^64-1, "", zeros32)[:32], but
+     * noise-java exposes no rekey() and refuses the reserved nonce.
+     * Same construction, different reserved nonce: data nonces in
+     * an epoch are 0..REKEY_EVERY-1, so nonce REKEY_EVERY is never
+     * used for a real message; both sides encrypt 32 zero bytes at
+     * that nonce on their copy of the direction cipher, take the
+     * first 32 ciphertext bytes as the next key, and reset the
+     * nonce under the fresh key. Deterministic and synchronised by
+     * message count; the ever-increasing sequence AD keeps frames
+     * distinct across epochs. Knowing a later epoch key does not
+     * reveal earlier keys (AEAD keystream is one-way here).
      */
     private fun rekey(cipher: com.southernstorm.noise.protocol.CipherState) {
         val zeros = ByteArray(32)
         val out = ByteArray(32 + 16)
-        cipher.setNonce(-1L) // 2^64-1, reserved for Rekey
+        // Cipher nonce currently equals REKEY_EVERY (one increment
+        // per message this epoch) on both copies.
         val len = cipher.encryptWithAd(ByteArray(0), zeros, 0, out, 0, 32)
         if (len < 32) fail("rekey failed")
         cipher.initializeKey(out, 0)

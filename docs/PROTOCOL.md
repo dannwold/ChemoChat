@@ -65,8 +65,12 @@ both, after first pairing) are possible. XX was chosen anyway:
   number. Replay, duplicate, out-of-order, or header-tampered
   frames throw and kill the session (fail closed). RFCOMM is an
   ordered reliable stream, so strictness costs nothing.
-- Rekey: deterministic Noise-spec (section 11.3) rekey after every 1000
-  messages in each direction (both sides count identically).
+- Rekey: deterministic key evolution after every 1000 messages in
+  each direction (both sides count identically). Noise spec 11.3
+  Rekey uses the reserved nonce 2^64-1, which noise-java refuses
+  and exposes no rekey() for; ChemoChat uses the same
+  encrypt-zeros construction at the epoch-boundary nonce, which is
+  never used for data. See Crypto.kt.
 - Session caps: 100k messages per direction, 2 hours wall clock,
   then reconnect for fresh ephemeral keys.
 - Types: TEXT (UTF-8, emoji are just text), IMAGE_CHUNK
