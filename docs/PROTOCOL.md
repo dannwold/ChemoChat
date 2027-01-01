@@ -65,7 +65,7 @@ both, after first pairing) are possible. XX was chosen anyway:
   number. Replay, duplicate, out-of-order, or header-tampered
   frames throw and kill the session (fail closed). RFCOMM is an
   ordered reliable stream, so strictness costs nothing.
-- Rekey: deterministic `CipherState.rekey()` after every 1000
+- Rekey: deterministic Noise-spec (section 11.3) rekey after every 1000
   messages in each direction (both sides count identically).
 - Session caps: 100k messages per direction, 2 hours wall clock,
   then reconnect for fresh ephemeral keys.

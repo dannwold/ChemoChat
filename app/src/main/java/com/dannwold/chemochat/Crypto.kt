@@ -314,7 +314,7 @@ class SecureSession private constructor(
         val frame = ByteBuffer.allocate(8 + len)
             .putLong(sendSeq).put(ciphertext, 0, len).array()
         sendSeq++
-        if (sendSeq % REKEY_EVERY == 0L) pair.sender.rekey()
+        if (sendSeq % REKEY_EVERY == 0L) rekey(pair.sender)
         return frame
     }
 
@@ -339,9 +339,28 @@ class SecureSession private constructor(
             fail("message authentication failed — tampered or wrong session")
         }
         recvSeq++
-        if (recvSeq % REKEY_EVERY == 0L) pair.receiver.rekey()
+        if (recvSeq % REKEY_EVERY == 0L) rekey(pair.receiver)
         if (len < 1) fail("empty transport payload")
         return DecryptedMessage(plaintext[0], plaintext.copyOfRange(1, len))
+    }
+
+    /**
+     * Noise spec section 11.3 Rekey, via CipherState primitives
+     * (noise-java exposes no rekey()): new key is the first 32
+     * bytes of ENCRYPT(k, 2^64-1, empty AD, 32 zero bytes). Both
+     * sides run this on their copy of the direction's cipher at
+     * the same message count, so they stay in sync. initializeKey
+     * resets the nonce to 0 under the fresh key; the ever-increasing
+     * sequence AD keeps frames distinct across rekey epochs.
+     */
+    private fun rekey(cipher: com.southernstorm.noise.protocol.CipherState) {
+        val zeros = ByteArray(32)
+        val out = ByteArray(32 + 16)
+        cipher.setNonce(-1L) // 2^64-1, reserved for Rekey
+        val len = cipher.encryptWithAd(ByteArray(0), zeros, 0, out, 0, 32)
+        if (len < 32) fail("rekey failed")
+        cipher.initializeKey(out, 0)
+        out.fill(0)
     }
 
     private fun associatedData(seq: Long): ByteArray =
