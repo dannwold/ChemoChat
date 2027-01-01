@@ -186,7 +186,7 @@ class CryptoTest {
             "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
         )
         val bobPrivate = hex(
-            "5dab087ebb8a309a624da16af466b44d75f8861a982d3d8b2b99db3a1d9fb0c"
+            "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
         )
         val bobPublic = hex(
             "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
@@ -195,7 +195,11 @@ class CryptoTest {
             "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
         )
         val alice = Identity.fromPrivateKey(alicePrivate)
-        assertArrayEquals(alicePublic, alice.publicKey)
+        assertTrue(
+            alicePublic.contentEquals(alice.publicKey),
+            "alice public was " +
+                alice.publicKey.joinToString("") { "%02x".format(it) }
+        )
         val bob = Identity.fromPrivateKey(bobPrivate)
         assertArrayEquals(bobPublic, bob.publicKey)
 
