@@ -255,6 +255,16 @@ private fun ChemoChatApp() {
     }
 
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val bluetoothEnableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val action = pendingAction
+        pendingAction = null
+        if (chat.isBluetoothOn() && action != null) action()
+        else if (!chat.isBluetoothOn()) status =
+            "Bluetooth is still off. Next step: turn it on, then retry."
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -282,16 +292,6 @@ private fun ChemoChatApp() {
             else status = "Permissions granted — host or join when ready"
         }
     }
-    val bluetoothEnableLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        val action = pendingAction
-        pendingAction = null
-        if (chat.isBluetoothOn() && action != null) action()
-        else if (!chat.isBluetoothOn()) status =
-            "Bluetooth is still off. Next step: turn it on, then retry."
-    }
-
     fun bluetoothPermissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= 31) {
             arrayOf(
