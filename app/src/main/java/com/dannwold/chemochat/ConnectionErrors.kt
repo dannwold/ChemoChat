@@ -44,7 +44,8 @@ object ConnectionErrors {
                 "Bluetooth permission is missing. Next step: grant " +
                     "Nearby devices permission to ChemoChat in " +
                     "Settings → Apps → ChemoChat → Permissions, then retry."
-            m.contains("timeout") || m.contains("timed out") ->
+            (m.contains("timeout") || m.contains("timed out")) &&
+                    !m.contains("read failed") ->
                 "Connecting to $peerName timed out. Next step: put " +
                     "both phones next to each other, make sure the " +
                     "host phone shows its QR code (hosting), accept " +

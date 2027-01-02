@@ -17,7 +17,11 @@ disconnected with draft preserved, one-tap Resume chat for
 known peers (host/join role derived from identity keys so
 either side taps Resume; join side retries ~1 min), discovery
 name-changed handling, navigation-bar/IME insets so chat input
-clears bottom system controls in portrait.
+clears bottom system controls in portrait. Invite flow for
+people without the app: download QR from the live manifest,
+share-sheet invite link, and offline APK-file send (Nearby/
+Bluetooth) of the exact installed build, then pairing QR.
+Permission/Bluetooth prompts now continue the original tap.
 
 Why: Dan's 2027-01-02 debug log — repeated connect failures
 and "send failed: socket closed" against a dead session with

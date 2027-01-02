@@ -20,7 +20,10 @@ val VERSION_INGREDIENTS: List<Ingredient> = listOf(
             "step, send disables when disconnected, known peers " +
             "get one-tap Resume chat (roles derived from identity " +
             "keys, either side taps and hops in), and the chat " +
-            "input clears the system navigation bar / keyboard.",
+            "input clears the system navigation bar / keyboard. " +
+            "Invite flow: download QR, share-sheet link, or " +
+            "offline APK send, then pairing QR. Permission " +
+            "prompts continue the original tap.",
         "First field test: connect died with Android's opaque " +
             "'read ret: -1', retries hit a host that had stopped " +
             "listening, and sends kept failing against a zombie " +

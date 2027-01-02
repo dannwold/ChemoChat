@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -68,7 +71,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import kotlin.math.max
 
-private enum class Screen { HOME, HOST, SCAN, CHAT, MORE }
+private enum class Screen { HOME, HOST, SCAN, CHAT, MORE, INVITE }
 
 private data class ChatLine(
     val mine: Boolean,
@@ -251,16 +254,32 @@ private fun ChemoChatApp() {
         if (keyChangedOld != null) chat.stop()
     }
 
+    var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val denied = results.filterValues { !it }.keys
         if (denied.isNotEmpty()) {
-            status = "Permission denied: ${denied.joinToString()}. " +
-                "ChemoChat needs Bluetooth (and camera for QR scan)."
+            pendingAction = null
+            status = "Permission denied. Next step: grant Nearby " +
+                "devices in Settings → Apps → ChemoChat → Permissions."
         } else {
-            status = "Permissions granted — host or join when ready"
+            // Continue the tap that asked, instead of making the
+            // user tap again.
+            val action = pendingAction
+            pendingAction = null
+            if (action != null) ensureBluetooth(action)
+            else status = "Permissions granted — host or join when ready"
         }
+    }
+    val bluetoothEnableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val action = pendingAction
+        pendingAction = null
+        if (chat.isBluetoothOn() && action != null) action()
+        else if (!chat.isBluetoothOn()) status =
+            "Bluetooth is still off. Next step: turn it on, then retry."
     }
 
     fun bluetoothPermissions(): Array<String> =
@@ -282,14 +301,16 @@ private fun ChemoChatApp() {
     fun ensureBluetooth(onReady: () -> Unit) {
         val perms = bluetoothPermissions()
         if (!hasPermissions(perms)) {
+            pendingAction = onReady
             permissionLauncher.launch(perms)
-            status = "Grant Bluetooth permission, then tap again"
+            status = "Grant Bluetooth permission to continue"
             return
         }
         if (!chat.isBluetoothOn()) {
-            status = "Turn Bluetooth on, then tap again"
+            pendingAction = onReady
+            status = "Turn Bluetooth on to continue"
             runCatching {
-                context.startActivity(
+                bluetoothEnableLauncher.launch(
                     Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
                 )
             }
@@ -489,6 +510,10 @@ private fun ChemoChatApp() {
                     },
                     modifier = Modifier.fillMaxWidth().height(56.dp)
                 ) { Text("Join — scan their QR code", fontSize = 17.sp) }
+                OutlinedButton(
+                    onClick = { screen = Screen.INVITE },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) { Text("Invite someone without the app", fontSize = 16.sp) }
                 OutlinedTextField(
                     value = pasteCode,
                     onValueChange = { pasteCode = it },
@@ -656,6 +681,27 @@ private fun ChemoChatApp() {
                     screen = Screen.HOME
                     status = "Disconnected"
                 }
+            )
+
+            Screen.INVITE -> InviteScreen(
+                displayName = displayName,
+                onHost = {
+                    ensureBluetooth {
+                        screen = Screen.HOST
+                        runCatching {
+                            discoverableLauncher.launch(
+                                Intent(
+                                    BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE
+                                ).putExtra(
+                                    BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,
+                                    300
+                                )
+                            )
+                        }
+                        chat.host()
+                    }
+                },
+                onBack = { screen = Screen.HOME }
             )
 
             Screen.MORE -> MoreScreen(
@@ -857,7 +903,15 @@ private fun ChatScreen(
                 value = draft,
                 onValueChange = { onDraftChange(it.take(4000)) },
                 label = { Text("Message") },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = {
+                    val text = draft.trim()
+                    if (connected && text.isNotEmpty() && onSendText(text)) {
+                        onDraftChange("")
+                    }
+                })
             )
             Button(
                 onClick = {
@@ -1013,4 +1067,99 @@ private fun loadAndCompressImage(
 
 private fun runOnMain(block: () -> Unit) {
     android.os.Handler(android.os.Looper.getMainLooper()).post(block)
+}
+
+@Composable
+private fun InviteScreen(
+    displayName: String,
+    onHost: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var apkUrl by remember { mutableStateOf<String?>(null) }
+    var urlState by remember { mutableStateOf("Fetching the current download link…") }
+    LaunchedEffect(Unit) {
+        Executors.newSingleThreadExecutor().execute {
+            val manifest = Updater.fetchManifest()
+            runOnMain {
+                if (manifest != null) {
+                    apkUrl = manifest.apkUrl
+                    urlState = "ChemoChat ${manifest.versionName} — " +
+                        "they scan, download, install."
+                } else {
+                    urlState = "No internet here, so no download QR. " +
+                        "Use Send APK file below — that works offline."
+                }
+            }
+        }
+    }
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text(
+            "Invite someone without ChemoChat",
+            fontWeight = FontWeight.Bold, fontSize = 20.sp
+        )
+        Text(
+            "Step 1 — get the app on their phone. They scan this " +
+                "with their normal camera:",
+            fontSize = 14.sp
+        )
+        if (apkUrl != null) {
+            Image(
+                bitmap = remember(apkUrl) { qrBitmap(apkUrl!!) }
+                    .asImageBitmap(),
+                contentDescription = "ChemoChat download QR code",
+                modifier = Modifier.size(280.dp)
+                    .background(Color.White)
+                    .padding(8.dp)
+            )
+        }
+        Text(urlState, fontSize = 13.sp)
+        Text(
+            "Android may ask them to allow installs from their " +
+                "browser — that is normal for an APK outside Play.",
+            fontSize = 13.sp
+        )
+        OutlinedButton(
+            onClick = { Invite.shareInviteText(context, apkUrl, displayName) },
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) { Text("Send invite link (share sheet)") }
+        OutlinedButton(
+            onClick = {
+                Executors.newSingleThreadExecutor().execute {
+                    val intent = Invite.apkShareIntent(context)
+                    runOnMain {
+                        if (intent == null) {
+                            urlState = "Could not prepare the APK file — " +
+                                "use the download QR above."
+                        } else {
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        intent,
+                                        "Send ChemoChat APK (Nearby / Bluetooth)"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) { Text("Send APK file — works offline") }
+        Text(
+            "Step 2 — once installed, they tap Join and scan " +
+                "your pairing QR. That pins your identity key, " +
+                "so nobody can impersonate you later.",
+            fontSize = 14.sp
+        )
+        Button(
+            onClick = onHost,
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+        ) { Text("They installed it — show my pairing QR", fontSize = 16.sp) }
+    }
 }
