@@ -268,7 +268,17 @@ private fun ChemoChatApp() {
             // user tap again.
             val action = pendingAction
             pendingAction = null
-            if (action != null) ensureBluetooth(action)
+            if (action != null) {
+                if (chat.isBluetoothOn()) action()
+                else {
+                    pendingAction = action
+                    runCatching {
+                        bluetoothEnableLauncher.launch(
+                            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                        )
+                    }
+                }
+            }
             else status = "Permissions granted — host or join when ready"
         }
     }
