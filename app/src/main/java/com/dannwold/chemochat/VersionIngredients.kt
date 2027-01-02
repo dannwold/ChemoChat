@@ -9,6 +9,25 @@ data class Ingredient(val version: String, val what: String, val why: String)
 
 val VERSION_INGREDIENTS: List<Ingredient> = listOf(
     Ingredient(
+        "1.0.1",
+        "Connection reliability from Dan's field log: host keeps " +
+            "listening after a failed attempt or disconnect " +
+            "(was one-shot, leaving a dead QR), pairing is " +
+            "started and awaited explicitly, transient RFCOMM " +
+            "failures retry on a fresh socket, handshake has a " +
+            "real watchdog, stale sessions can no longer close " +
+            "the next connection, errors name the exact next " +
+            "step, send disables when disconnected, known peers " +
+            "get one-tap Resume chat (roles derived from identity " +
+            "keys, either side taps and hops in), and the chat " +
+            "input clears the system navigation bar / keyboard.",
+        "First field test: connect died with Android's opaque " +
+            "'read ret: -1', retries hit a host that had stopped " +
+            "listening, and sends kept failing against a zombie " +
+            "session. Every failure now either heals itself or " +
+            "tells you the one tap that fixes it."
+    ),
+    Ingredient(
         "1.0.0",
         "Proper secure rebuild (option 2). Noise XX handshake " +
             "(X25519 + ChaCha20-Poly1305 + SHA-256) over a secure " +

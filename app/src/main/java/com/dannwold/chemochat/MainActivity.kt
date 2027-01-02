@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -109,6 +112,8 @@ private fun ChemoChatApp() {
     val lines = remember { mutableStateListOf<ChatLine>() }
     val reassembler = remember { ImageChunks.Reassembler() }
     var pendingQr by remember { mutableStateOf<QrPayload?>(null) }
+    var connected by remember { mutableStateOf(false) }
+    var chatDraft by remember { mutableStateOf("") }
     var pasteCode by remember { mutableStateOf("") }
 
     fun refreshPeers() {
@@ -179,6 +184,7 @@ private fun ChemoChatApp() {
                         peerAddress = deviceAddress
                         peerBtName = deviceName
                         peerQrVerified = qrVerified
+                        connected = true
                         status = "Secure session with $remoteName"
                         lines.add(
                             ChatLine(
@@ -227,6 +233,7 @@ private fun ChemoChatApp() {
 
                 override fun onClosed(reason: String) {
                     runOnMain {
+                        connected = false
                         status = reason
                         if (screen == Screen.CHAT) {
                             lines.add(
@@ -291,6 +298,52 @@ private fun ChemoChatApp() {
         onReady()
     }
 
+    /**
+     * Resume chat with a known trusted peer: either side just
+     * taps Resume. Roles are derived from the two identity keys
+     * (lower key hosts/listens, higher key joins/connects), so
+     * both phones agree without a QR scan or choosing who hosts.
+     * The join side keeps trying for about a minute while the
+     * peer taps Resume on their phone.
+     */
+    fun resumeChat(peer: IdentityStore.Peer) {
+        ensureBluetooth {
+            val name = peer.displayName.ifBlank { "peer" }
+            if (ConnectionErrors.resumeHosts(identity.publicKey, peer.publicKey)) {
+                status = "Resume: waiting for $name to tap Resume chat…"
+                lines.add(ChatLine(mine = false, system = true,
+                    text = "Waiting for $name to tap Resume chat on their phone…"))
+                screen = Screen.CHAT
+                peerName = name; peerKey = peer.publicKey
+                peerAddress = peer.bluetoothAddress
+                peerBtName = peer.bluetoothName
+                chat.host()
+            } else {
+                val manager = context.getSystemService(
+                    android.content.Context.BLUETOOTH_SERVICE
+                ) as? android.bluetooth.BluetoothManager
+                val device = runCatching {
+                    manager?.adapter?.getRemoteDevice(peer.bluetoothAddress)
+                }.getOrNull()
+                if (device == null || peer.bluetoothAddress.isBlank()) {
+                    status = "No Bluetooth address stored for $name — join by QR once to fix that"
+                } else {
+                    status = "Resume: connecting to $name… (they tap Resume too)"
+                    lines.add(ChatLine(mine = false, system = true,
+                        text = "Connecting to $name — they tap Resume chat on their phone too."))
+                    screen = Screen.CHAT
+                    peerName = name; peerKey = peer.publicKey
+                    peerAddress = peer.bluetoothAddress
+                    peerBtName = peer.bluetoothName
+                    chat.joinDevice(
+                        device, peer.publicKey,
+                        ConnectionErrors.RESUME_CONNECT_ATTEMPTS
+                    )
+                }
+            }
+        }
+    }
+
     val discoverableLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { /* result ignored; listening starts regardless */ }
@@ -336,6 +389,13 @@ private fun ChemoChatApp() {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            // Keep controls clear of the system navigation bar
+            // (gesture pill / 3-button bar) and the keyboard in
+            // portrait; without this the chat input row sits
+            // underneath the bottom system controls.
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(16.dp)
     ) {
         Row(
@@ -476,29 +536,9 @@ private fun ChemoChatApp() {
                                     horizontalArrangement =
                                         Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedButton(onClick = {
-                                        ensureBluetooth {
-                                            val manager = context.getSystemService(
-                                                android.content.Context
-                                                    .BLUETOOTH_SERVICE
-                                            ) as? android.bluetooth.BluetoothManager
-                                            val device = runCatching {
-                                                manager?.adapter
-                                                    ?.getRemoteDevice(
-                                                        peer.bluetoothAddress
-                                                    )
-                                            }.getOrNull()
-                                            if (device == null) {
-                                                status = "No Bluetooth address " +
-                                                    "stored for this peer — " +
-                                                    "join by QR instead"
-                                            } else {
-                                                chat.joinDevice(
-                                                    device, peer.publicKey
-                                                )
-                                            }
-                                        }
-                                    }) { Text("Reconnect") }
+                                    Button(onClick = { resumeChat(peer) }) {
+                                        Text("Resume chat")
+                                    }
                                     TextButton(onClick = {
                                         store.forgetPeer(peer.publicKey)
                                         refreshPeers()
@@ -586,6 +626,19 @@ private fun ChemoChatApp() {
             Screen.CHAT -> ChatScreen(
                 lines = lines,
                 peerName = peerName,
+                connected = connected,
+                draft = chatDraft,
+                onDraftChange = { chatDraft = it },
+                onResume = {
+                    val peer = store.peers().firstOrNull {
+                        peerKey != null && it.publicKey.contentEquals(peerKey)
+                    }
+                    if (peer != null) resumeChat(peer)
+                    else {
+                        screen = Screen.HOME
+                        status = "Pick a known peer to resume, or host/join"
+                    }
+                },
                 onSendText = { text ->
                     if (chat.send(
                             MsgType.TEXT, text.toByteArray(Charsets.UTF_8)
@@ -598,6 +651,7 @@ private fun ChemoChatApp() {
                 onSendImage = { imagePicker.launch("image/*") },
                 onSafety = { showSafety = true },
                 onDisconnect = {
+                    connected = false
                     chat.stop()
                     screen = Screen.HOME
                     status = "Disconnected"
@@ -698,12 +752,15 @@ private fun ChemoChatApp() {
 private fun ChatScreen(
     lines: List<ChatLine>,
     peerName: String,
+    connected: Boolean,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onResume: () -> Unit,
     onSendText: (String) -> Boolean,
     onSendImage: () -> Unit,
     onSafety: () -> Unit,
     onDisconnect: () -> Unit
 ) {
-    var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     LaunchedEffect(lines.size) {
         if (lines.isNotEmpty()) listState.animateScrollToItem(lines.size - 1)
@@ -761,6 +818,23 @@ private fun ChatScreen(
                 }
             }
         }
+        if (!connected) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Not connected. Both phones tap Resume chat " +
+                            "and you are back in — no QR needed.",
+                        fontSize = 14.sp
+                    )
+                    Button(
+                        onClick = onResume,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) { Text("Resume chat", fontSize = 16.sp) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -768,7 +842,7 @@ private fun ChatScreen(
             listOf("😀", "😂", "❤️", "👍", "🔥", "🖤", "🎉", "🤔").forEach { emoji ->
                 Text(
                     emoji, fontSize = 22.sp,
-                    modifier = Modifier.clickable { draft += emoji }
+                    modifier = Modifier.clickable { onDraftChange(draft + emoji) }
                         .padding(4.dp)
                 )
             }
@@ -778,18 +852,19 @@ private fun ChatScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = onSendImage) { Text("Image") }
+            OutlinedButton(onClick = onSendImage, enabled = connected) { Text("Image") }
             OutlinedTextField(
                 value = draft,
-                onValueChange = { draft = it.take(4000) },
+                onValueChange = { onDraftChange(it.take(4000)) },
                 label = { Text("Message") },
                 modifier = Modifier.weight(1f)
             )
             Button(
                 onClick = {
                     val text = draft.trim()
-                    if (text.isNotEmpty() && onSendText(text)) draft = ""
-                }
+                    if (text.isNotEmpty() && onSendText(text)) onDraftChange("")
+                },
+                enabled = connected && draft.isNotBlank()
             ) { Text("Send") }
         }
     }
